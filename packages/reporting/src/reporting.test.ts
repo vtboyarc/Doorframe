@@ -103,6 +103,43 @@ describe("report formats", () => {
     expect(html).toContain("Appendix");
   });
 
+  it("links to every report section with local, keyboard-accessible targets", () => {
+    const html = generateHtmlTraceabilityReport(fixture());
+    const nav = html.match(/<nav [^>]*aria-label="Report sections"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+    const links = Array.from(nav.matchAll(/href="#([^"]+)"/g), (match) => match[1]);
+    const sections = Array.from(html.matchAll(/<section id="([^"]+)"/g), (match) => match[1]);
+
+    expect(links).toContain("matrix");
+    expect(links).toEqual(sections);
+    expect(new Set(sections).size).toBe(sections.length);
+    for (const id of links) {
+      expect(html).toContain(`<section id="${id}" tabindex="0" aria-labelledby="${id}-title">`);
+      expect(html).toContain(`<h2 id="${id}-title">`);
+    }
+    expect(html.match(/href="#sections"/g)).toHaveLength(sections.length);
+  });
+
+  it("counts affected requirements once and keeps each test next to its own result", () => {
+    const data = fixture();
+    data.testCases[0].status = "failed";
+    data.testCases.push(
+      { ...data.testCases[0], id: "t2", name: "test<Error>", status: "errored" },
+      { ...data.testCases[0], id: "t3", name: "testSkipped", status: "skipped" }
+    );
+    data.traceLinks.push(
+      { ...data.traceLinks[1], id: "l3", targetId: "t2" },
+      { ...data.traceLinks[1], id: "l4", targetId: "t3" }
+    );
+
+    const html = generateHtmlTraceabilityReport(data);
+
+    expect(html).toContain('<a href="#tests">Requirements with failed or errored tests</a></td><td>1</td>');
+    expect(html).toContain("2 failed or errored tests.");
+    expect(html).toContain('test&lt;Error&gt; <span class="pill bad">errored</span>');
+    expect(html).toContain('testSkipped <span class="pill warn">skipped</span>');
+    expect(html).toContain("Failed, Errored, or Skipped Tests by Requirement");
+  });
+
   it("shows the Doorframe version only when one is provided", () => {
     expect(generateHtmlTraceabilityReport(fixture(), { version: "9.8.7" })).toContain("Doorframe version: 9.8.7");
     expect(generateHtmlTraceabilityReport(fixture())).not.toContain("Doorframe version");

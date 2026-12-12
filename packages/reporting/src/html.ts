@@ -1,6 +1,31 @@
-import { type Finding, type ProjectData, type Requirement, type TestCase, type WorkItem } from "@doorframe/core";
+import type { Finding, ProjectData, Requirement, TestCase } from "@doorframe/core";
 import { categoryLabel, severityLabel, sourceTypeLabel } from "./labels";
-import { escapeHtml, matrixRows, summarizeReportFromRows, type MatrixRow } from "./shared";
+import { escapeHtml, matrixRows, summarizeReportFromRows, type MatrixRow, type ReportSummary } from "./shared";
+
+const sectionLabels = {
+  summary: "Summary",
+  imports: "Imports",
+  risks: "Top risks",
+  matrix: "Matrix",
+  work: "Missing work",
+  verification: "Missing verification",
+  closed: "Closed work",
+  wording: "Weak wording",
+  tests: "Test issues",
+  duplicates: "Duplicates",
+  appendix: "Appendix"
+};
+
+type SectionId = keyof typeof sectionLabels;
+
+/** Each section is a keyboard-scrollable target for its own table on narrow screens. */
+function sectionStart(id: SectionId, title: string): string {
+  return `<section id="${id}" tabindex="0" aria-labelledby="${id}-title">
+<div class="section-heading">
+  <h2 id="${id}-title">${text(title)}</h2>
+  <a href="#sections">Back to sections</a>
+</div>`;
+}
 
 function text(value: string | number | undefined): string {
   return escapeHtml(String(value ?? ""));
@@ -94,37 +119,41 @@ function requirementRows(requirements: Requirement[]): string {
   );
 }
 
-function topRiskRows(data: ProjectData, matrix: MatrixRow[]): string {
-  const rows = [
+function topRiskRows(data: ProjectData, matrix: MatrixRow[], summary: ReportSummary): string {
+  const rows: { section: SectionId; concern: string; count: number }[] = [
     {
-      concern: "Requirements missing verification",
-      count: matrix.filter(
-        (row) => row.testCases.length === 0 || !row.testCases.some((testCase) => testCase.status === "passed")
-      ).length
+      section: "verification",
+      concern: "Requirements without a passing linked test",
+      count: summary.requirementsWithoutPassingTests
     },
     {
+      section: "work",
       concern: "Requirements missing linked work",
-      count: matrix.filter((row) => row.workItems.length === 0).length
+      count: summary.requirementsWithoutWork
     },
     {
+      section: "closed",
       concern: "Closed work without passing tests",
       count: data.findings.filter((finding) => finding.category === "closed_work_without_verification").length
     },
     {
-      concern: "Failed or errored tests linked to requirements",
+      section: "tests",
+      concern: "Requirements with failed or errored tests",
       count: matrix.filter((row) =>
         row.testCases.some((testCase) => testCase.status === "failed" || testCase.status === "errored")
       ).length
     },
     {
-      concern: "Weak requirement language",
+      section: "wording",
+      concern: "Weak wording findings",
       count: data.findings.filter((finding) => finding.category === "weak_wording").length
     }
-  ].filter((row) => row.count > 0);
+  ];
 
   return (
     rows
-      .map((row) => `<tr><td>${text(row.concern)}</td><td>${row.count}</td></tr>`)
+      .filter((row) => row.count > 0)
+      .map((row) => `<tr><td><a href="#${row.section}">${text(row.concern)}</a></td><td>${row.count}</td></tr>`)
       .join("\n") || `<tr><td colspan="2">No top risk categories were triggered by the current findings.</td></tr>`
   );
 }
@@ -161,7 +190,7 @@ export function generateHtmlTraceabilityReport(data: ProjectData, options: HtmlR
       const requirement = requirementsById.get(finding.entityId);
       return requirement ? [{ requirement, finding }] : [];
     });
-  const failedTestsByRequirement = matrix.flatMap((row) =>
+  const testIssuesByRequirement = matrix.flatMap((row) =>
     row.testCases
       .filter((testCase) => testCase.status === "failed" || testCase.status === "skipped" || testCase.status === "errored")
       .map((testCase) => ({ requirement: row.requirement, testCase }))
@@ -174,47 +203,75 @@ export function generateHtmlTraceabilityReport(data: ProjectData, options: HtmlR
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Doorframe Traceability Report</title>
+<title>Doorframe Traceability Report – ${text(data.project.name)}</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; color: #f4f5f7; background: #08090b; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.5; }
-  main { max-width: 1180px; margin: 0 auto; padding: 32px 24px 56px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 32px 24px 56px; overflow-wrap: anywhere; }
   h1, h2, h3 { color: #f4f5f7; line-height: 1.2; margin: 0 0 12px; }
   h1 { font-size: 30px; }
-  h2 { margin-top: 34px; padding-bottom: 8px; border-bottom: 1px solid #2a2d35; font-size: 20px; }
+  h2 { margin: 0; font-size: 20px; }
+  a { color: #adc0ff; text-underline-offset: 3px; }
+  a:hover { color: #fff; }
+  :focus-visible { outline: 2px solid #adc0ff; outline-offset: 3px; }
+  nav { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 18px; font-size: 14px; scroll-margin-top: 16px; }
+  nav a { padding: 6px 0; }
+  section { margin-top: 32px; scroll-margin-top: 16px; }
+  .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid #2a2d35; }
+  .section-heading a { white-space: nowrap; font-size: 13px; }
   p { margin: 0 0 12px; }
-  table { border-collapse: collapse; width: 100%; margin: 12px 0 24px; page-break-inside: avoid; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; }
   th, td { border: 0; border-bottom: 1px solid #2a2d35; padding: 12px 10px; text-align: left; vertical-align: top; font-size: 13px; }
-  th { color: #a3a5ad; font-weight: 700; text-transform: uppercase; }
-  ul { margin-top: 8px; }
+  th { color: #a3a5ad; font-weight: 700; text-transform: uppercase; overflow-wrap: normal; }
+  #matrix td:nth-child(3), #closed td:nth-child(2) { min-width: 5.5em; }
+  #summary td:nth-child(3), #appendix td:first-child { min-width: 7.5em; }
+  .test + .test { margin-top: 6px; }
   .meta { color: #a3a5ad; font-size: 13px; }
-  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); overflow: hidden; border: 1px solid #2a2d35; border-radius: 8px; margin: 18px 0 24px; }
-  .metric { border-right: 1px solid #2a2d35; border-bottom: 1px solid #2a2d35; padding: 18px; color: #a3a5ad; text-transform: uppercase; }
+  .summary-grid { display: grid; grid-template-columns: repeat(8, 1fr); border: 1px solid #2a2d35; margin: 18px 0 24px; }
+  .metric { border-right: 1px solid #2a2d35; border-bottom: 1px solid #2a2d35; padding: 14px; font-size: 12px; color: #a3a5ad; text-transform: uppercase; }
   .metric strong { display: block; margin-bottom: 10px; font-size: 36px; line-height: 1; color: #f4f5f7; }
-  .pill { display: inline-block; border-radius: 999px; border: 1px solid #565a66; padding: 3px 9px; font-size: 12px; font-weight: 700; text-transform: uppercase; }
+  .pill { display: inline-block; white-space: nowrap; border-radius: 999px; border: 1px solid #565a66; padding: 3px 9px; font-size: 12px; font-weight: 700; text-transform: uppercase; }
   .ok { color: #edf0f7; border-color: #565a66; background: rgba(237, 240, 247, 0.1); }
   .warn { color: #d6a760; border-color: rgba(214, 167, 96, 0.65); background: rgba(214, 167, 96, 0.14); }
   .bad { color: #8fa2ff; border-color: rgba(143, 162, 255, 0.65); background: rgba(143, 162, 255, 0.14); }
   .small { font-size: 12px; color: #a3a5ad; }
   footer { margin-top: 36px; color: #a3a5ad; font-size: 12px; border-top: 1px solid #2a2d35; padding-top: 12px; }
+  @media screen {
+    section { overflow-x: auto; }
+    .section-heading, .summary-grid { position: sticky; left: 0; }
+    table { min-width: 38rem; }
+    #matrix table { min-width: 58rem; }
+    #risks table, #appendix table { min-width: 0; }
+  }
+  @media (max-width: 1100px) {
+    .summary-grid { grid-template-columns: repeat(4, 1fr); }
+  }
+  @media screen and (max-width: 590px) {
+    main { padding: 20px 14px; }
+    h1 { font-size: 24px; }
+    .summary-grid { grid-template-columns: repeat(2, 1fr); }
+    .section-heading { flex-wrap: wrap; }
+  }
   @media print {
-    main { max-width: none; padding: 16mm; }
+    :root { color-scheme: light; }
+    main { max-width: none; padding: 0; }
+    nav, .section-heading a { display: none; }
+    a { color: inherit; text-decoration: none; }
     body { background: #fff; color: #172026; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     h1, h2, h3 { color: #111827; }
-    h2 { border-bottom-color: #d7dce2; }
-    th, td { border: 1px solid #d7dce2; color: #172026; padding: 8px 10px; }
-    th { background: #f1f3f5; color: #111827; }
+    .section-heading { border-bottom-color: #d7dce2; page-break-after: avoid; }
+    th, td { border: 1px solid #d7dce2; color: #172026; padding: 5px; font-size: 11px; }
+    th { background: #f1f3f5; color: #111827; font-size: 10px; }
     .meta, .small, footer { color: #4b5563; }
-    .summary-grid { border-color: #d7dce2; }
+    .summary-grid { border-color: #d7dce2; break-inside: avoid; }
     .metric { border-color: #d7dce2; color: #4b5563; }
     .metric strong { color: #111827; }
-    .pill { border-color: #c3c8d0; }
+    .pill { border-color: #c3c8d0; padding: 0 4px; font-size: 9px; }
     .ok { color: #1f7a3d; border-color: rgba(31, 122, 61, 0.55); background: rgba(31, 122, 61, 0.12); }
     .warn { color: #92400e; border-color: rgba(146, 64, 14, 0.55); background: rgba(146, 64, 14, 0.1); }
     .bad { color: #9f1239; border-color: rgba(159, 18, 57, 0.55); background: rgba(159, 18, 57, 0.1); }
-    h2 { page-break-after: avoid; }
-    table { page-break-inside: auto; }
     tr { page-break-inside: avoid; page-break-after: auto; }
+    #appendix tr { break-inside: auto; }
   }
 </style>
 </head>
@@ -225,7 +282,11 @@ export function generateHtmlTraceabilityReport(data: ProjectData, options: HtmlR
 <p class="meta">Generated: ${text(generatedAt)}${options.version ? ` · Doorframe version: ${text(options.version)}` : ""}</p>
 <p class="meta">Generated from local imported data. The report contains only data available in this Doorframe project.</p>
 
-<h2>Executive Summary</h2>
+<nav id="sections" aria-label="Report sections" tabindex="-1">
+${Object.entries(sectionLabels).map(([id, label]) => `<a href="#${id}">${text(label)}</a>`).join("\n")}
+</nav>
+
+${sectionStart("summary", "Executive Summary")}
 <div class="summary-grid">
   <div class="metric"><strong>${data.requirements.length}</strong>Requirements</div>
   <div class="metric"><strong>${data.workItems.length}</strong>Work items</div>
@@ -251,8 +312,9 @@ ${topConcerns
     .join("\n") || `<tr><td colspan="4">No findings generated.</td></tr>`}
 </tbody>
 </table>
+</section>
 
-<h2>Import Summary</h2>
+${sectionStart("imports", "Import Summary")}
 <table>
 <thead><tr><th>Imported file</th><th>Source type</th><th>Records</th><th>Errors or warnings</th></tr></thead>
 <tbody>
@@ -268,16 +330,18 @@ ${data.importBatches
     .join("\n") || `<tr><td colspan="4">No import batches recorded.</td></tr>`}
 </tbody>
 </table>
+</section>
 
-<h2>Top Risks Before Review</h2>
+${sectionStart("risks", "Top Risks Before Review")}
 <table>
 <thead><tr><th>Risk prompt</th><th>Count</th></tr></thead>
-<tbody>${topRiskRows(data, matrix)}</tbody>
+<tbody>${topRiskRows(data, matrix, summary)}</tbody>
 </table>
+</section>
 
-<h2>Traceability Matrix</h2>
+${sectionStart("matrix", "Traceability Matrix")}
 <table>
-<thead><tr><th>Requirement ID</th><th>Requirement title</th><th>Status</th><th>Verification method</th><th>Linked work items</th><th>Linked tests</th><th>Test status</th><th>Finding count</th></tr></thead>
+<thead><tr><th>Requirement ID</th><th>Requirement title</th><th>Status</th><th>Verification method</th><th>Linked work items</th><th>Linked tests and status</th><th>Finding count</th></tr></thead>
 <tbody>
 ${matrix
     .map(
@@ -288,31 +352,31 @@ ${matrix
 <td>${escapeHtml(row.requirement.verificationMethod ?? "")}</td>
 <td>${row.workItems.map((item) => `${escapeHtml(item.externalId)}: ${escapeHtml(item.title)}`).join("<br />") || "None"}</td>
 <td>${row.testCases
-        .map((item) => `${escapeHtml(item.name)}`)
-        .join("<br />") || "None"}</td>
-<td>${row.testCases
-        .map((item) => `<span class="pill ${testClass(item.status)}">${escapeHtml(item.status)}</span>`)
-        .join("<br />") || "None"}</td>
+        .map((item) => `<div class="test">${text(item.name)} <span class="pill ${testClass(item.status)}">${text(item.status)}</span></div>`)
+        .join("") || "None"}</td>
 <td>${row.findings.length}</td>
 </tr>`
     )
-    .join("\n")}
+    .join("\n") || `<tr><td colspan="7">No requirements imported.</td></tr>`}
 </tbody>
 </table>
+</section>
 
-<h2>Requirements Missing Work</h2>
+${sectionStart("work", "Requirements Missing Work")}
 <table>
 <thead><tr><th>Requirement ID</th><th>Title</th><th>Status</th><th>Verification method</th></tr></thead>
 <tbody>${requirementRows(requirementsWithoutWork)}</tbody>
 </table>
+</section>
 
-<h2>Requirements Missing Verification</h2>
+${sectionStart("verification", "Requirements Missing Verification")}
 <table>
 <thead><tr><th>Requirement ID</th><th>Title</th><th>Status</th><th>Verification method</th></tr></thead>
 <tbody>${requirementRows(requirementsWithoutPassingVerification)}</tbody>
 </table>
+</section>
 
-<h2>Closed Work Without Passing Tests</h2>
+${sectionStart("closed", "Closed Work Without Passing Tests")}
 <table>
 <thead><tr><th>Work item</th><th>Status</th><th>Affected requirements</th><th>Finding</th></tr></thead>
 <tbody>
@@ -328,8 +392,9 @@ ${closedWorkWithoutPassingTests
     .join("\n") || `<tr><td colspan="4">None</td></tr>`}
 </tbody>
 </table>
+</section>
 
-<h2>Weak Requirement Language</h2>
+${sectionStart("wording", "Weak Requirement Language")}
 <table>
 <thead><tr><th>Requirement ID</th><th>Phrase flagged</th><th>Reason</th><th>Recommendation</th></tr></thead>
 <tbody>
@@ -346,12 +411,13 @@ ${weakLanguageFindings
     .join("\n") || `<tr><td colspan="4">None</td></tr>`}
 </tbody>
 </table>
+</section>
 
-<h2>Failed Tests by Requirement</h2>
+${sectionStart("tests", "Failed, Errored, or Skipped Tests by Requirement")}
 <table>
 <thead><tr><th>Requirement ID</th><th>Test</th><th>Status</th><th>Failure message</th></tr></thead>
 <tbody>
-${failedTestsByRequirement
+${testIssuesByRequirement
     .map(
       ({ requirement, testCase }) => `<tr>
 <td>${text(requirement.externalId)}</td>
@@ -363,8 +429,9 @@ ${failedTestsByRequirement
     .join("\n") || `<tr><td colspan="4">None</td></tr>`}
 </tbody>
 </table>
+</section>
 
-<h2>Duplicate Requirement Candidates</h2>
+${sectionStart("duplicates", "Duplicate Requirement Candidates")}
 <table>
 <thead><tr><th>Candidate</th><th>Reason</th><th>Recommendation</th></tr></thead>
 <tbody>
@@ -379,8 +446,9 @@ ${duplicateFindings
     .join("\n") || `<tr><td colspan="3">None</td></tr>`}
 </tbody>
 </table>
+</section>
 
-<h2>Appendix</h2>
+${sectionStart("appendix", "Appendix")}
 <table>
 <thead><tr><th>Item</th><th>Values</th></tr></thead>
 <tbody>
@@ -391,6 +459,7 @@ ${duplicateFindings
 <tr><td>Rule definitions</td><td>Missing work trace, missing or non-passing verification, weak wording, multiple shall statements, non-verifiable wording, duplicate candidates, stale links, closed work without passing verification, and custom rules when configured.</td></tr>
 </tbody>
 </table>
+</section>
 <p class="small">Summary details: ${summary.requirementsWithoutWork} requirements without linked work, ${summary.requirementsWithoutTests} requirements without linked tests, ${summary.requirementsWithoutPassingTests} requirements without passing linked tests, ${summary.failingTests} failed or errored tests.</p>
 <footer>Doorframe · Generated locally · Offline report · No external assets.</footer>
 </main>
