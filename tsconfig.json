@@ -23,6 +23,6 @@
       "@doorframe/storage": ["packages/storage/src/index.ts"]
     }
   },
-  "include": ["apps/**/*.ts", "apps/**/*.tsx", "packages/**/*.ts", "vitest.config.ts"],
+  "include": ["apps/**/*.ts", "apps/**/*.tsx", "packages/**/*.ts", "vitest.config.mts"],
   "exclude": ["node_modules", "apps/cli/web"]
 }
