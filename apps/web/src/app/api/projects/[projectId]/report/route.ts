@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getProjectData, recordAuditEvent } from "@/lib/db";
 import { auditActor } from "@/lib/audit-actor";
+import { matrixFilter, selectMatrixRows } from "@/lib/matrix";
 import { reportFilename } from "@/lib/report-filename";
 import { doorframeVersion } from "@/lib/version";
 import type { ProjectData } from "@doorframe/core";
@@ -8,7 +9,9 @@ import {
   generateHtmlTraceabilityReport,
   generateJsonReport,
   generateMarkdownTraceabilityReport,
-  generateTraceabilityMatrixCsv
+  generateTraceabilityMatrixCsv,
+  matrixRows,
+  matrixRowsCsv
 } from "@doorframe/reporting";
 
 export const runtime = "nodejs";
@@ -58,19 +61,27 @@ export const GET = async (request: Request, context: { params: Promise<{ project
   // opening or downloading a report is recorded in the audit log.
   const preview = url.searchParams.get("preview") === "1";
 
-  const body = format.render(data);
+  const view = url.searchParams.get("view");
+  const filter = matrixFilter(url.searchParams.get("q"), view);
+  if (formatKey === "csv" && view && !filter.view) {
+    return NextResponse.json({ error: "Unknown matrix view." }, { status: 400 });
+  }
+  // Export all matching rows across pages. Keep search terms out of filenames and audit entries.
+  const filtered = formatKey === "csv" && Boolean(filter.view || filter.query);
+  const body = filtered ? matrixRowsCsv(selectMatrixRows(matrixRows(data), filter).matches) : format.render(data);
   if (!preview) {
     recordAuditEvent({
       projectId,
       action: "report.generated",
       actor: auditActor(),
-      summary: `${download ? "Downloaded" : "Opened"} ${format.label} report.`
+      summary: `${download ? "Downloaded" : "Opened"} ${filtered ? "filtered CSV matrix" : format.label} report.`
     });
   }
 
   const headers: Record<string, string> = { "Content-Type": format.contentType, "Cache-Control": "no-store" };
   if (download) {
-    headers["Content-Disposition"] = `attachment; filename="${reportFilename(data.project.name, "traceability", format.ext)}"`;
+    const kind = filtered ? "traceability-filtered" : "traceability";
+    headers["Content-Disposition"] = `attachment; filename="${reportFilename(data.project.name, kind, format.ext)}"`;
   }
 
   return new NextResponse(body, { headers });
