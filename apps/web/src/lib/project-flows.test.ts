@@ -6,7 +6,8 @@ import { POST as create } from "../app/api/projects/route";
 import { DELETE as remove } from "../app/api/projects/[projectId]/route";
 import { POST as preview } from "../app/api/projects/[projectId]/import/preview/route";
 import { POST as upload } from "../app/api/projects/[projectId]/import/route";
-import { createBaseline, getDb, getProjectData } from "./db";
+import { GET as report } from "../app/api/projects/[projectId]/report/route";
+import { createBaseline, getDb, getProjectData, listAuditEvents } from "./db";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "doorframe-project-flows-"));
 const sample = fs.readFileSync(path.resolve(__dirname, "../../../../examples/sample-requirements.csv"));
@@ -61,6 +62,27 @@ describe("fresh project HTTP handlers with disposable SQLite data", () => {
     expect(await imported.json()).toMatchObject({ status: "imported", recordCount: 5, createdCount: 5, errors: [] });
     expect(getProjectData(projectId)?.requirements.map((item) => item.externalId).sort())
       .toEqual(["REQ-001", "REQ-002", "REQ-003", "REQ-004", "REQ-005"]);
+  });
+
+  it("exports all matching matrix rows, keeps the full export and omits search terms from audit entries", async () => {
+    const projectId = await freshProject("Fictional export");
+    const context = { params: Promise.resolve({ projectId }) };
+    expect((await upload(csvRequest(), context)).status).toBe(200);
+    const download = (params: string) => report(
+      new Request(`http://localhost/api/projects/${projectId}/report?format=csv&download=1${params}`), context
+    );
+
+    const filtered = await download("&q=authentication&view=with-findings&page=2");
+    expect(filtered.headers.get("content-disposition")).toContain("traceability-filtered-");
+    expect((await filtered.text()).split("\n").map((line) => line.split(",")[0]))
+      .toEqual(["Requirement ID", "REQ-002", "REQ-005"]);
+    const event = listAuditEvents(projectId).find((entry) => entry.action === "report.generated");
+    expect(event?.summary).toContain("filtered CSV matrix");
+    expect(JSON.stringify(event)).not.toContain("authentication");
+
+    expect((await (await download("&view=failed-tests")).text()).split("\n")).toHaveLength(1);
+    expect((await (await download("")).text()).split("\n")).toHaveLength(6);
+    expect((await download("&view=invalid")).status).toBe(400);
   });
 
   it("deletes a populated project and its related data while preserving another project (#34)", async () => {

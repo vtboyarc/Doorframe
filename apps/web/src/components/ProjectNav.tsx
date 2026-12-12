@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronDown } from "lucide-react";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -38,30 +39,37 @@ export function ProjectNav({ projectId }: { projectId: string }) {
   const pathname = usePathname();
   const projectPath = `/projects/${projectId}`;
 
-  // The tabs wrap onto a second row in narrow windows rather than scrolling, so every tab stays visible.
+  const items = navItems.map(([label, segment]) => {
+    const href = `${projectPath}${segment ? `/${segment}` : ""}`;
+    const active = segment ? pathname === href || pathname.startsWith(`${href}/`) : pathname === projectPath;
+    return { label, href, active };
+  });
+  const links = items.map(({ label, href, active }) => (
+    <Link
+      key={label}
+      href={href}
+      aria-current={active ? "page" : undefined}
+      className={`relative shrink-0 whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium lg:px-2.5 xl:px-3 transition-colors focus-visible:outline-offset-[-2px] ${
+        active
+          ? "border-[var(--accent-strong)] text-[var(--foreground)]"
+          : "border-transparent text-[var(--muted)] hover:border-[var(--line)] hover:text-[var(--foreground)]"
+      }`}
+    >
+      <TabLabel label={label} />
+    </Link>
+  ));
+
   return (
     <nav aria-label="Project navigation" className="mx-auto max-w-7xl">
-      <div className="flex flex-wrap gap-x-1 px-4 sm:px-6">
-        {navItems.map(([label, segment]) => {
-          const href = `${projectPath}${segment ? `/${segment}` : ""}`;
-          const active = segment ? pathname === href || pathname.startsWith(`${href}/`) : pathname === projectPath;
-
-          return (
-            <Link
-              key={label}
-              href={href}
-              aria-current={active ? "page" : undefined}
-              className={`relative shrink-0 whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium lg:px-2.5 xl:px-3 transition-colors focus-visible:outline-offset-[-2px] ${
-                active
-                  ? "border-[var(--accent-strong)] text-[var(--foreground)]"
-                  : "border-transparent text-[var(--muted)] hover:border-[var(--line)] hover:text-[var(--foreground)]"
-              }`}
-            >
-              <TabLabel label={label} />
-            </Link>
-          );
-        })}
-      </div>
+      <details key={pathname} className="group sm:hidden">
+        <summary className="flex cursor-pointer list-none items-center gap-2 border-t border-[var(--line)] px-4 py-3 text-sm [&::-webkit-details-marker]:hidden">
+          <span className="text-[var(--muted)]">Project menu</span>
+          <span className="ml-auto font-medium">{items.find((item) => item.active)?.label}</span>
+          <ChevronDown size={16} className="group-open:rotate-180" aria-hidden="true" />
+        </summary>
+        <div className="grid grid-cols-2 gap-x-1 px-4 pb-2">{links}</div>
+      </details>
+      <div className="hidden flex-wrap gap-x-1 px-6 sm:flex">{links}</div>
     </nav>
   );
 }

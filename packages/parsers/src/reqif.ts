@@ -5,7 +5,7 @@ import {
   type RawAttributes,
   requirementInputSchema
 } from "@doorframe/core";
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import JSZip from "jszip";
 import type { ParsedRequirement } from "./types";
 
@@ -264,9 +264,19 @@ function buildParentMap(document: XmlNode): Map<string, string> {
 }
 
 export function parseReqif(input: string): ParseResult<ParsedRequirement> {
+  const validation = XMLValidator.validate(input);
+  if (validation !== true) {
+    return {
+      records: [],
+      errors: [`ReqIF XML parse failed at line ${validation.err.line}: ${validation.err.msg}`]
+    };
+  }
+
   const parser = new XMLParser({
     attributeNamePrefix: "@_",
     ignoreAttributes: false,
+    removeNSPrefix: true,
+    parseTagValue: false, // References must match attribute IDs exactly, including leading zeros.
     textNodeName: "#text",
     preserveOrder: false
   });
@@ -277,6 +287,13 @@ export function parseReqif(input: string): ParseResult<ParsedRequirement> {
     const message = error instanceof Error ? error.message : "ReqIF XML parse failed.";
     return { records: [], errors: [`ReqIF XML parse failed: ${message}`] };
   }
+
+  // The validator accepts multiple self-closing roots. Exclude processing instructions such as <?xml ...?>.
+  const roots = Object.keys(document).filter((key) => !key.startsWith("?"));
+  if (roots.length !== 1 || roots[0] !== "REQ-IF" || Array.isArray(document["REQ-IF"])) {
+    return { records: [], errors: ["Expected a single ReqIF <REQ-IF> root element."] };
+  }
+
   const specObjects = findNodes(document, "SPEC-OBJECT");
   const attrDefs = buildAttributeDefinitionMap(document);
   const enumValues = buildEnumValueMap(document);

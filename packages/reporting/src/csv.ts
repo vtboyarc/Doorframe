@@ -1,5 +1,5 @@
 import { type ProjectData } from "@doorframe/core";
-import { matrixRows } from "./shared";
+import { matrixRows, type MatrixRow } from "./shared";
 
 /**
  * Characters that make Excel, LibreOffice, and similar tools read a cell as a formula when it
@@ -22,6 +22,11 @@ export function csvCell(value: string): string {
 
 /** Render the traceability matrix as CSV (one row per requirement). */
 export function generateTraceabilityMatrixCsv(data: ProjectData): string {
+  return matrixRowsCsv(matrixRows(data));
+}
+
+/** Format a selected set of rows using the same columns and cell escaping as a full export. */
+export function matrixRowsCsv(rows: MatrixRow[]): string {
   const header = [
     "Requirement ID",
     "Title",
@@ -34,7 +39,7 @@ export function generateTraceabilityMatrixCsv(data: ProjectData): string {
   ];
   const lines = [header.map(csvCell).join(",")];
 
-  matrixRows(data).forEach((row) => {
+  rows.forEach((row) => {
     const failingTests = row.testCases.filter((test) => test.status === "failed" || test.status === "errored").length;
     lines.push(
       [

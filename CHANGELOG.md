@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.21 - Draft
+
+- Search the traceability matrix, filter by gaps or findings, and download matching rows as CSV. Page through large results and follow the same selection in requirement details.
+- Show labeled matrix rows and a compact project menu on phones. Add keyboard-accessible section links, clearer test results, and better print layouts to offline HTML reports.
+- Speed up baseline comparisons by indexing linked work and tests. Keep unchanged words aligned when text is inserted or removed.
+- Reject malformed ReqIF documents with location details and preserve namespaced elements and zero-padded references.
+- Update Next.js in the web app and CLI, refresh type definitions, and resolve npm advisories in fast-xml-parser and cross-spawn. Use Vite's built-in TypeScript path resolution.
+- Align the npm package, Docker image, and installation examples at 0.1.21.
+
 ## v0.1.20 - Draft
 
 - Search findings by requirement ID, issue text, or recommendation while keeping search and filters through pagination and finding navigation.

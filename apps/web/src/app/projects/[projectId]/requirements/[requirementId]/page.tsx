@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { matrixRows } from "@doorframe/reporting";
+import { matrixFilter, matrixHref, MATRIX_PAGE_SIZE, selectMatrixRows } from "@/lib/matrix";
 import { PageShell } from "@/components/PageShell";
 import { getProject, getProjectData } from "@/lib/db";
 import { sentenceLabel, sourceTypeLabel } from "@/lib/labels";
@@ -29,7 +31,7 @@ export async function generateMetadata({ params }: { params: Params }) {
 
 /** Only follow "back" links that stay inside this project. */
 function safeBackHref(back: string | undefined, projectId: string): string | null {
-  return back && back.startsWith(`/projects/${projectId}/`) && !back.startsWith("//") ? back : null;
+  return typeof back === "string" && back.startsWith(`/projects/${projectId}/`) && !back.startsWith("//") ? back : null;
 }
 
 export default async function RequirementDetailPage({
@@ -84,12 +86,23 @@ export default async function RequirementDetailPage({
   const findings = findingsByPriority(requirementFindings(requirement, data));
   const parent = parentRequirement(requirement, data);
   const children = childRequirements(requirement, data);
-  const position = data.requirements.findIndex((candidate) => candidate.id === requirement.id);
-  const previous = position > 0 ? data.requirements[position - 1] : null;
-  const next = position >= 0 && position < data.requirements.length - 1 ? data.requirements[position + 1] : null;
-  const withBack = (externalId: string) =>
-    `${base}/requirements/${encodeURIComponent(externalId)}${back ? `?back=${encodeURIComponent(backHref)}` : ""}`;
-
+  // Stay within the matrix selection, including when stepping across a page boundary.
+  const matrixPath = `${base}/matrix`;
+  const fromMatrix = backHref === matrixPath || backHref.startsWith(`${matrixPath}?`);
+  const search = new URLSearchParams(fromMatrix ? backHref.slice(matrixPath.length + 1) : "");
+  const filter = matrixFilter(search.get("q"), search.get("view"));
+  const sequence = filter.query || filter.view
+    ? selectMatrixRows(matrixRows(data), filter).matches.map((row) => row.requirement)
+    : data.requirements;
+  const position = sequence.findIndex((candidate) => candidate.id === requirement.id);
+  const previous = position > 0 ? sequence[position - 1] : null;
+  const next = position >= 0 ? sequence[position + 1] : null;
+  const withBack = (externalId: string, index?: number) => {
+    const destination = fromMatrix && index !== undefined && search.get("page") !== "all"
+      ? matrixHref(matrixPath, filter, Math.floor(index / MATRIX_PAGE_SIZE) + 1)
+      : backHref;
+    return `${base}/requirements/${encodeURIComponent(externalId)}${back ? `?back=${encodeURIComponent(destination)}` : ""}`;
+  };
   const attributes: Array<[string, string | undefined]> = [
     ["Status", requirement.status],
     ["Verification method", requirement.verificationMethod],
@@ -114,7 +127,7 @@ export default async function RequirementDetailPage({
           <nav aria-label="Adjacent requirements by ID" className="flex flex-wrap gap-x-4 gap-y-1">
             {previous ? (
               <Link
-                href={withBack(previous.externalId)}
+                href={withBack(previous.externalId, position - 1)}
                 title="Previous requirement by ID"
                 aria-label={`Previous requirement by ID: ${previous.externalId}`}
                 className={textLinkClass}
@@ -124,7 +137,7 @@ export default async function RequirementDetailPage({
             ) : null}
             {next ? (
               <Link
-                href={withBack(next.externalId)}
+                href={withBack(next.externalId, position + 1)}
                 title="Next requirement by ID"
                 aria-label={`Next requirement by ID: ${next.externalId}`}
                 className={textLinkClass}

@@ -28,7 +28,7 @@ From source:
 npm run dev
 ```
 
-Open `http://localhost:3000`. Create a project, then click **Load Demo Project**.
+Open `http://localhost:3000` and choose **Open demo report** to explore the fictional Falcon Telemetry Gateway project.
 
 ## Run Baseline Diff
 
@@ -49,6 +49,14 @@ npx doorframe diff \
 6. Export the HTML traceability report.
 
 Doorframe detects requirement IDs in Jira and test text with patterns such as `REQ-001`, `SYS-123`, `SRS-123`, `DOORS-123`, and `SHALL-123`. Requirement ID patterns are configurable in project rulesets.
+
+## Review The Traceability Matrix
+
+Open **Matrix** to search requirements, linked work items, and tests. Select a filter to narrow the results. The counts reflect your search. **No passing test** includes requirements with no tests and those with only skipped, failed, or errored tests. A requirement with both passing and failing tests appears under **Failed or errored tests**.
+
+Select a requirement ID to review the evidence. The previous and next links follow the matching requirements. **Back to matrix** returns to the corresponding page.
+
+**Download filtered CSV** includes every match across pages. Clear all filters or use **Reports** to export the full matrix. For more than 100 matches, choose **Show all for printing** before printing the complete selection.
 
 ## Manual Verification And Missing Test Evidence
 

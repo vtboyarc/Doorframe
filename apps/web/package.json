@@ -17,7 +17,7 @@
     "better-sqlite3": "^12.11.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.561.0",
-    "next": "16.4.5",
+    "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "reactflow": "^11.11.4",
@@ -26,8 +26,8 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
     "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^24.19.2",
-    "@types/react": "^19.3.0",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "tailwindcss": "^4.3.5"
   }
