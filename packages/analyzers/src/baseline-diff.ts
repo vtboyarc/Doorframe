@@ -115,28 +115,74 @@ function tokenize(value: string): string[] {
   return value.match(/\S+/g) ?? [];
 }
 
-export function wordDiff(before: string, after: string): BaselineWordDiffToken[] {
-  const beforeWords = tokenize(before);
-  const afterWords = tokenize(after);
-  const length = Math.max(beforeWords.length, afterWords.length);
-  const tokens: BaselineWordDiffToken[] = [];
+// Limit the longest common subsequence table to 512 KiB per comparison.
+const MAX_DIFF_CELLS = 512 * 512;
 
-  for (let index = 0; index < length; index += 1) {
-    const beforeWord = beforeWords[index];
-    const afterWord = afterWords[index];
-    if (beforeWord === afterWord && beforeWord) {
-      tokens.push({ value: beforeWord, type: "unchanged" });
-    } else {
-      if (beforeWord) {
-        tokens.push({ value: beforeWord, type: "removed" });
+function diffMiddle(before: string[], after: string[]): BaselineWordDiffToken[] {
+  const tokens: BaselineWordDiffToken[] = [];
+  const width = after.length + 1;
+  const cells = (before.length + 1) * width;
+  if (!before.length || !after.length || cells > MAX_DIFF_CELLS) {
+    // Fall back to positional comparisons for oversized changes.
+    for (let index = 0; index < Math.max(before.length, after.length); index += 1) {
+      if (before[index] === after[index]) {
+        tokens.push({ value: before[index], type: "unchanged" });
+      } else {
+        if (before[index]) tokens.push({ value: before[index], type: "removed" });
+        if (after[index]) tokens.push({ value: after[index], type: "added" });
       }
-      if (afterWord) {
-        tokens.push({ value: afterWord, type: "added" });
-      }
+    }
+    return tokens;
+  }
+
+  // Each cell counts the words we can keep from the remaining suffixes.
+  const lengths = new Uint16Array(cells);
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    for (let j = after.length - 1; j >= 0; j -= 1) {
+      const cell = i * width + j;
+      lengths[cell] = before[i] === after[j]
+        ? 1 + lengths[cell + width + 1]
+        : Math.max(lengths[cell + width], lengths[cell + 1]);
     }
   }
 
+  let i = 0;
+  let j = 0;
+  while (i < before.length || j < after.length) {
+    const cell = i * width + j;
+    if (before[i] === after[j]) {
+      tokens.push({ value: before[i++], type: "unchanged" });
+      j += 1;
+    } else if (j === after.length || (i < before.length && lengths[cell + width] >= lengths[cell + 1])) {
+      tokens.push({ value: before[i++], type: "removed" });
+    } else {
+      tokens.push({ value: after[j++], type: "added" });
+    }
+  }
   return tokens;
+}
+
+export function wordDiff(before: string, after: string): BaselineWordDiffToken[] {
+  const left = tokenize(before);
+  const right = tokenize(after);
+  const shorter = Math.min(left.length, right.length);
+  let start = 0;
+  while (start < shorter && left[start] === right[start]) {
+    start += 1;
+  }
+  let endLeft = left.length;
+  let endRight = right.length;
+  while (endLeft > start && endRight > start && left[endLeft - 1] === right[endRight - 1]) {
+    endLeft -= 1;
+    endRight -= 1;
+  }
+
+  const unchanged = (value: string): BaselineWordDiffToken => ({ value, type: "unchanged" });
+  return [
+    ...left.slice(0, start).map(unchanged),
+    ...diffMiddle(left.slice(start, endLeft), right.slice(start, endRight)),
+    ...left.slice(endLeft).map(unchanged)
+  ];
 }
 
 function numericThresholdChanged(before: string, after: string): boolean {
@@ -146,12 +192,20 @@ function numericThresholdChanged(before: string, after: string): boolean {
   return beforeNumbers.join("|") !== afterNumbers.join("|");
 }
 
-function linkedWorkItems(requirementId: string, workItems: BaselineDiffWorkItemContext[]): BaselineDiffWorkItemContext[] {
-  return workItems.filter((workItem) => workItem.requirementIds.includes(requirementId));
-}
-
-function linkedTests(requirementId: string, testCases: BaselineDiffTestContext[]): BaselineDiffTestContext[] {
-  return testCases.filter((testCase) => testCase.requirementIds.includes(requirementId));
+function groupByRequirement<T extends { requirementIds: string[] }>(items: T[]): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const item of items) {
+    // Multiple links from one record to the same requirement still count once.
+    for (const id of new Set(item.requirementIds)) {
+      const linked = grouped.get(id);
+      if (linked) {
+        linked.push(item);
+      } else {
+        grouped.set(id, [item]);
+      }
+    }
+  }
+  return grouped;
 }
 
 function isClosed(status: string | undefined): boolean {
@@ -169,10 +223,9 @@ function concernForChange(
   const recommendations = new Set<string>();
   const textChanged = changes.some((change) => change.field === "text");
   const verificationChanged = changes.some((change) => change.field === "verificationMethod");
-  const linked = linkedTests(after.externalId, testCases);
-  const linkedPassing = linked.some((testCase) => testCase.status === "passed");
-  const linkedFailed = linked.some((testCase) => testCase.status === "failed" || testCase.status === "errored");
-  const linkedClosedWork = linkedWorkItems(after.externalId, workItems).filter((workItem) => isClosed(workItem.status));
+  const linkedPassing = testCases.some((testCase) => testCase.status === "passed");
+  const linkedFailed = testCases.some((testCase) => testCase.status === "failed" || testCase.status === "errored");
+  const linkedClosedWork = workItems.some((workItem) => isClosed(workItem.status));
   const changedText = `${before.text}\n${after.text}`;
   const normalizedChangedText = normalizeText(changedText);
 
@@ -196,7 +249,7 @@ function concernForChange(
     recommendations.add("Resolve failed or errored linked tests before review.");
   }
 
-  if (linkedClosedWork.length > 0 && !linkedPassing) {
+  if (linkedClosedWork && !linkedPassing) {
     reasons.push("Closed work is linked but no passing updated test evidence was found.");
     recommendations.add("Check closed work against current verification evidence.");
   }
@@ -229,8 +282,8 @@ export function compareRequirementBaselines(input: BaselineDiffInput): BaselineD
   const deleted = input.requirementsA.filter((requirement) => !afterById.has(requirement.externalId));
   const changed: BaselineChangedRequirement[] = [];
   const unchanged: string[] = [];
-  const workItems = input.workItems ?? [];
-  const testCases = input.testCases ?? [];
+  const workByRequirement = groupByRequirement(input.workItems ?? []);
+  const testsByRequirement = groupByRequirement(input.testCases ?? []);
 
   input.requirementsB.forEach((after) => {
     const before = beforeById.get(after.externalId);
@@ -259,6 +312,8 @@ export function compareRequirementBaselines(input: BaselineDiffInput): BaselineD
       return;
     }
 
+    const workItems = workByRequirement.get(after.externalId) ?? [];
+    const testCases = testsByRequirement.get(after.externalId) ?? [];
     const concern = concernForChange(before, after, changes, workItems, testCases);
     changed.push({
       externalId: after.externalId,
@@ -266,8 +321,8 @@ export function compareRequirementBaselines(input: BaselineDiffInput): BaselineD
       concern: concern.concern,
       concernReasons: concern.reasons,
       changes,
-      affectedWorkItems: linkedWorkItems(after.externalId, workItems).map((workItem) => workItem.externalId),
-      affectedTests: linkedTests(after.externalId, testCases).map((testCase) => `${testCase.name} (${testCase.status})`),
+      affectedWorkItems: workItems.map((workItem) => workItem.externalId),
+      affectedTests: testCases.map((testCase) => `${testCase.name} (${testCase.status})`),
       recommendations: concern.recommendations
     });
   });

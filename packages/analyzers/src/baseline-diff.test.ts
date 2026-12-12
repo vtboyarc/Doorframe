@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RequirementInput } from "@doorframe/core";
-import { compareRequirementBaselines } from "./baseline-diff";
+import { compareRequirementBaselines, wordDiff } from "./baseline-diff";
 
 function req(externalId: string, text: string, overrides: Partial<RequirementInput> = {}): RequirementInput {
   return {
@@ -14,6 +14,39 @@ function req(externalId: string, text: string, overrides: Partial<RequirementInp
     ...overrides
   };
 }
+
+describe("wordDiff", () => {
+  it("keeps unchanged words aligned between insertions, deletions, and replacements", () => {
+    const tokens = wordDiff(
+      "The gateway shall record every packet within 5 seconds.",
+      "The local gateway shall record packet within 2 seconds."
+    );
+    expect(tokens.filter((token) => token.type !== "unchanged")).toEqual([
+      { value: "local", type: "added" },
+      { value: "every", type: "removed" },
+      { value: "5", type: "removed" },
+      { value: "2", type: "added" }
+    ]);
+  });
+
+  it("does not count a repeated word in both the common prefix and suffix", () => {
+    expect(wordDiff("log log", "log")).toEqual([
+      { value: "log", type: "unchanged" },
+      { value: "log", type: "removed" }
+    ]);
+    expect(wordDiff("", "log")).toEqual([{ value: "log", type: "added" }]);
+    expect(wordDiff("", "")).toEqual([]);
+  });
+
+  it("preserves both versions and the common ends of a very large replacement", () => {
+    const before = `Record ${"old ".repeat(2000)}events.`;
+    const after = `Record ${"new ".repeat(2000)}events.`;
+    const tokens = wordDiff(before, after);
+    expect(tokens.filter((token) => token.type !== "added").map((token) => token.value).join(" ")).toBe(before);
+    expect(tokens.filter((token) => token.type !== "removed").map((token) => token.value).join(" ")).toBe(after);
+    expect(tokens.filter((token) => token.type === "unchanged").map((token) => token.value)).toEqual(["Record", "events."]);
+  });
+});
 
 describe("compareRequirementBaselines", () => {
   it("detects added, deleted, changed, and unchanged requirements", () => {
@@ -75,5 +108,27 @@ describe("compareRequirementBaselines", () => {
 
     expect(result.changed[0]?.affectedWorkItems).toEqual(["FG-27"]);
     expect(result.changed[0]?.affectedTests).toEqual(["testPacketProcessedWithinFiveSeconds_REQ_014 (failed)"]);
+  });
+
+  it("uses only linked evidence for each change, preserving order and counting repeated links once", () => {
+    const result = compareRequirementBaselines({
+      baselineAName: "a",
+      baselineBName: "b",
+      requirementsA: [req("REQ-1", "Record packets."), req("REQ-2", "Display packets.")],
+      requirementsB: [req("REQ-1", "Record all packets."), req("REQ-2", "Display all packets.")],
+      workItems: [
+        { externalId: "FG-2", title: "Both", status: "Done", requirementIds: ["REQ-1", "REQ-2", "REQ-1"] },
+        { externalId: "FG-1", title: "Record", requirementIds: ["REQ-1"] }
+      ],
+      testCases: [
+        { externalId: "T1", name: "record", status: "passed", requirementIds: ["REQ-1", "REQ-1"] },
+        { externalId: "T2", name: "display", status: "failed", requirementIds: ["REQ-2"] }
+      ]
+    });
+    expect(result.changed).toMatchObject([
+      { concern: "low", affectedWorkItems: ["FG-2", "FG-1"], affectedTests: ["record (passed)"] },
+      { concern: "high", affectedWorkItems: ["FG-2"], affectedTests: ["display (failed)"] }
+    ]);
+    expect(result.changed[1].concernReasons.join(" ")).toContain("Closed work");
   });
 });
