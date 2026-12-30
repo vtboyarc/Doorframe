@@ -1,0 +1,75 @@
+name: Argos failure signal
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  notify:
+    if: >
+      github.repository == 'vtboyarc/Doorframe' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'failure'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Deliver minimal status to the private bridge
+        env:
+          BRIDGE_ENDPOINT: ${{ secrets.ARGOS_BRIDGE_ENDPOINT }}
+          BRIDGE_SITE_TOKEN: ${{ secrets.ARGOS_BRIDGE_SITE_TOKEN }}
+          BRIDGE_INGRESS_TOKEN: ${{ secrets.ARGOS_BRIDGE_INGRESS_TOKEN }}
+          TRIGGER: ${{ github.event_name }}
+          UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+          UPSTREAM_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, urllib.error, urllib.request
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          if not os.environ.get("BRIDGE_SITE_TOKEN") or not os.environ.get("BRIDGE_INGRESS_TOKEN"):
+              raise SystemExit("Missing bridge credentials")
+          smoke = os.environ["TRIGGER"] == "workflow_dispatch"
+          label = "smoke" if smoke else "failure"
+          run = os.environ["GITHUB_RUN_ID"] if smoke else os.environ["UPSTREAM_RUN_ID"]
+          attempt = os.environ["GITHUB_RUN_ATTEMPT"] if smoke else os.environ["UPSTREAM_ATTEMPT"]
+          if not re.fullmatch(r"[1-9][0-9]{0,19}", run) or not re.fullmatch(r"[1-9][0-9]{0,5}", attempt):
+              raise SystemExit("Invalid workflow identity")
+
+          event_id = f"doorframe-{label}-{run}-{attempt}"
+          data = json.dumps({"id": event_id, "source": "personal-project", "kind": "build_failed",
+                             "reference": f"Doorframe/{label}/{run}/{attempt}"}).encode()
+          endpoint = os.environ.get("BRIDGE_ENDPOINT", "")
+          if hashlib.sha256(endpoint.encode()).hexdigest() != "0b45515353e2293b701557b1ba626e2d74fef3f0ff6aafc64602c9e2430dcf41":
+              raise SystemExit("Bridge endpoint does not match configured destination")
+          request = urllib.request.Request(
+              endpoint,
+              data=data,
+              headers={"Content-Type": "application/json",
+                       "OAI-Sites-Authorization": "Bearer " + os.environ["BRIDGE_SITE_TOKEN"],
+                       "Authorization": "Bearer " + os.environ["BRIDGE_INGRESS_TOKEN"]},
+              method="POST")
+          opener = urllib.request.build_opener(NoRedirect)
+          try:
+              with opener.open(request, timeout=20) as response:
+                  receipt = json.loads(response.read(4096))
+              ack = receipt.get("receipt", receipt)
+              if ack.get("delivered", 0) < 1:
+                  raise SystemExit("Bridge received the event but did not deliver it")
+              print(f"Bridge acknowledged {event_id}; {ack['delivered']} callback(s).")
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(f"Bridge rejected request (HTTP {exc.code})") from None
+          except (urllib.error.URLError, ValueError, TimeoutError):
+              raise SystemExit("Bridge transport failed; check bridge status") from None
+          PY
