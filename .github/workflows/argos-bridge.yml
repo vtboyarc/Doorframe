@@ -58,7 +58,7 @@ jobs:
               data=data,
               headers={"Content-Type": "application/json",
                        "OAI-Sites-Authorization": "Bearer " + os.environ["BRIDGE_SITE_TOKEN"],
-                       "Authorization": "Bearer " + os.environ["BRIDGE_INGRESS_TOKEN"]},
+                       "X-Argos-Ingress-Token": os.environ["BRIDGE_INGRESS_TOKEN"]},
               method="POST")
           opener = urllib.request.build_opener(NoRedirect)
           try:
@@ -69,7 +69,9 @@ jobs:
                   raise SystemExit("Bridge received the event but did not deliver it")
               print(f"Bridge acknowledged {event_id}; {ack['delivered']} callback(s).")
           except urllib.error.HTTPError as exc:
-              raise SystemExit(f"Bridge rejected request (HTTP {exc.code})") from None
+              body = exc.read(4096).decode(errors="replace")
+              stage = "bridge ingress" if "External ingress not enabled or unauthorized" in body else ("bridge validation" if "Not an allowed Doorframe status" in body else "hosting boundary")
+              raise SystemExit(f"Bridge rejected request (HTTP {exc.code}, {stage})") from None
           except (urllib.error.URLError, ValueError, TimeoutError):
               raise SystemExit("Bridge transport failed; check bridge status") from None
           PY
